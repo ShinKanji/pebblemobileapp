@@ -32,6 +32,10 @@ import coredevices.util.auth.SilentSignIn
 import coredevices.util.integrations.AndroidOAuthLauncher
 import coredevices.util.integrations.OAuthLauncher
 import coredevices.util.models.ModelDownloadManager
+import coredevices.util.transcription.GenieXLocalAsrEngine
+import coredevices.util.transcription.GenieXLocalLmEngine
+import coredevices.util.transcription.LocalAsrEngine
+import coredevices.util.transcription.LocalLmEngine
 import coredevices.util.sync.AndroidSyncScheduler
 import coredevices.util.sync.SyncManager
 import coredevices.util.sync.SyncScheduler
@@ -79,6 +83,8 @@ val androidDefaultModule = module {
     }
     single { createAndroidAnalytics(get()) }
     singleOf(::ModelDownloadManager)
+    singleOf(::GenieXLocalAsrEngine) bind LocalAsrEngine::class
+    singleOf(::GenieXLocalLmEngine) bind LocalLmEngine::class
     singleOf(::PebbleBackgroundManager)
     single<SyncScheduler> { AndroidSyncScheduler(get(), lazy { get<SyncManager>() }) }
 }

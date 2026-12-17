@@ -134,7 +134,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import androidx.compose.runtime.produceState
-import com.cactus.isCactusSupported
+import coredevices.util.transcription.LocalAsrEngines
 import coredevices.ring.ui.viewmodel.DiagnosticsState
 import coredevices.util.CoreConfigHolder
 import coredevices.util.models.ModelManager
@@ -218,19 +218,13 @@ fun IndexSettings(coreNav: CoreNav) {
     val providers = koinInject<IntegrationProviderRepository>()
     val coreConfigHolder = koinInject<CoreConfigHolder>()
     val coreConfig by coreConfigHolder.config.collectAsState()
-    val modelManager = koinInject<ModelManager>()
     val platformSpeechRecognizer = koinInject<PlatformSpeechRecognizer>()
+    val localEngines = koinInject<LocalAsrEngines>()
     val speechPermissionRequester = koinInject<PermissionRequester>()
     val speechUiContext = rememberUiContext()
     val speechScope = rememberCoroutineScope()
-    val onDeviceSpeechSupported = remember { isCactusSupported() }
-    val modelDownloadStatus by modelManager.modelDownloadStatus.collectAsState()
-    val selectedSttModel = coreConfig.sttConfig.modelName
-    val hasOfflineSpeechModels by produceState(false, modelDownloadStatus, selectedSttModel) {
-        value = withContext(Dispatchers.Default) {
-            val slug = selectedSttModel ?: modelManager.getRecommendedSTTModel().modelSlug
-            slug in modelManager.getDownloadedSTTModelSlugs()
-        }
+    val onDeviceSpeechSupported by produceState(false) {
+        value = localEngines.all.firstOrNull()?.isAvailable() == true
     }
     val platformSttAvailable by produceState(false) {
         value = withContext(Dispatchers.Default) { platformSpeechRecognizer.isAvailable() }
@@ -427,10 +421,11 @@ fun IndexSettings(coreNav: CoreNav) {
                 SpeechSection(
                     mode = coreConfig.sttConfig.mode,
                     spokenLanguage = coreConfig.sttConfig.spokenLanguage,
-                    selectedModel = selectedSttModel,
+                    cloudBackend = coreConfig.sttConfig.cloudBackend,
+                    localModelId = coreConfig.sttConfig.localModelId,
+                    lmModelId = coreConfig.lmConfig.modelId,
                     onDeviceSupported = onDeviceSpeechSupported,
                     platformSttAvailable = platformSttAvailable,
-                    hasOfflineModels = hasOfflineSpeechModels,
                     signedIn = accountUsername != null,
                     onSelectMode = { mode ->
                         coreConfigHolder.update(
@@ -447,23 +442,6 @@ fun IndexSettings(coreNav: CoreNav) {
                             }
                         }
                     },
-                    onSelectModeWithModel = { mode, modelSlug ->
-                        coreConfigHolder.update(
-                            coreConfig.copy(
-                                sttConfig = coreConfig.sttConfig.copy(
-                                    mode = mode,
-                                    modelName = modelSlug,
-                                )
-                            )
-                        )
-                    },
-                    onSelectModel = { modelSlug ->
-                        coreConfigHolder.update(
-                            coreConfig.copy(
-                                sttConfig = coreConfig.sttConfig.copy(modelName = modelSlug)
-                            )
-                        )
-                    },
                     onSelectLanguage = { language ->
                         coreConfigHolder.update(
                             coreConfig.copy(
@@ -471,6 +449,27 @@ fun IndexSettings(coreNav: CoreNav) {
                             )
                         )
                         platformSpeechRecognizer.releaseUnusedModels(language)
+                    },
+                    onSelectCloudBackend = { backend ->
+                        coreConfigHolder.update(
+                            coreConfig.copy(
+                                sttConfig = coreConfig.sttConfig.copy(cloudBackend = backend)
+                            )
+                        )
+                    },
+                    onSelectLocalModel = { modelId ->
+                        coreConfigHolder.update(
+                            coreConfig.copy(
+                                sttConfig = coreConfig.sttConfig.copy(localModelId = modelId)
+                            )
+                        )
+                    },
+                    onSelectLmModel = { modelId ->
+                        coreConfigHolder.update(
+                            coreConfig.copy(
+                                lmConfig = coreConfig.lmConfig.copy(modelId = modelId)
+                            )
+                        )
                     },
                     onRequireSignIn = { showSignInDialog = true },
                     onShowModelDownload = { coreNav.navigateTo(CommonRoutes.SpeechModelDownloadDialog) },

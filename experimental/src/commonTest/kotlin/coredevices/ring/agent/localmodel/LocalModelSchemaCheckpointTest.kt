@@ -10,7 +10,7 @@ import coredevices.mcp.data.ToolCallResult
 import coredevices.ring.agent.builtin_servlets.reminders.CreateListTool
 import coredevices.ring.agent.builtin_servlets.reminders.ListServlet
 import coredevices.ring.agent.builtin_servlets.reminders.ListTool
-import coredevices.ring.agent.cactusTools
+import coredevices.ring.agent.localAgentTools
 import coredevices.ring.agent.toToolDefinition
 import coredevices.util.CommonBuildKonfig
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
@@ -64,7 +64,7 @@ class LocalModelSchemaCheckpointTest {
 
     @Test
     fun onlyCheckpointedToolsInTheSessionAreOffered() {
-        val prepared = cactusTools(
+        val prepared = localAgentTools(
             checkpoint,
             listOf(
                 sessionTool("builtin_note", "create_note"),
@@ -78,7 +78,7 @@ class LocalModelSchemaCheckpointTest {
 
     @Test
     fun frozenSchemaReplacesTheLiveDefinition() {
-        val prepared = cactusTools(checkpoint, listOf(sessionTool("builtin_note", "create_note")))
+        val prepared = localAgentTools(checkpoint, listOf(sessionTool("builtin_note", "create_note")))
 
         assertEquals(
             Json.parseToJsonElement(

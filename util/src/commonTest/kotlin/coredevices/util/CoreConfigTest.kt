@@ -1,11 +1,28 @@
 package coredevices.util
 
+import coredevices.util.models.CloudAsrBackend
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class CoreConfigTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun cloudBackendSurvivesRoundTrip() {
+        val backend = CloudAsrBackend.OpenAiCompatible(
+            url = "https://asr.example/v1/audio/transcriptions",
+            apiKey = "key",
+            model = "whisper-large",
+        )
+        val encoded = json.encodeToString(CoreConfig(sttConfig = STTConfig(cloudBackend = backend)))
+        assertEquals(backend, json.decodeFromString<CoreConfig>(encoded).sttConfig.cloudBackend)
+    }
+
+    @Test
+    fun missingCloudBackendDecodesAsCore() {
+        assertEquals(CloudAsrBackend.Core, json.decodeFromString<CoreConfig>("{}").sttConfig.cloudBackend)
+    }
 
     @Test
     fun explicitWeatherUnitsSurvivesRoundTrip() {

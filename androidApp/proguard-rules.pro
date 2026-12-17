@@ -7,3 +7,6 @@
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
+
+# GenieX's JNI bridge resolves its Kotlin classes and callbacks by name from native code.
+-keep class com.geniex.sdk.** { *; }

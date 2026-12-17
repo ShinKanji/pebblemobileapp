@@ -5,8 +5,7 @@ import coredevices.analytics.CoreAnalytics
 import coredevices.util.AudioEncoding
 import coredevices.util.CoreConfigFlow
 import coredevices.util.models.CactusSTTMode
-import coredevices.util.models.ModelDownloadManager
-import coredevices.util.models.inProgress
+import coredevices.util.models.CloudAsrBackend
 import io.rebble.libpebblecommon.plugin.Connections
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,18 +34,19 @@ import kotlin.time.Instant
 import kotlin.time.TimeSource
 
 /**
- * Mode-aware [TranscriptionService] that routes between the local Cactus model
- * ([CactusTranscriptionService]) and the remote backends (WisprFlow with Kirinki as backup),
- * and owns the fallback behaviour for the [CactusSTTMode] options.
+ * Mode-aware [TranscriptionService] that routes between the on-device engine
+ * ([LocalAsrEngine], resolved from [LocalAsrEngines]) and the remote backends (WisprFlow with
+ * Kirinki as backup, or a user-configured OpenAI-compatible endpoint), and owns the fallback
+ * behaviour for the [CactusSTTMode] options.
  */
 class HybridTranscriptionService(
     private val coreConfigFlow: CoreConfigFlow,
-    private val cactus: CactusTranscriptionService,
+    private val localEngines: LocalAsrEngines,
     private val wisprFlow: WisprFlowRESTTranscriptionService,
     private val kirinki: KirinkiTranscriptionService,
+    private val customCloud: OpenAiCompatibleTranscriptionService,
     private val analytics: CoreAnalytics,
     private val platform: PlatformSpeechRecognizer,
-    private val modelDownloads: ModelDownloadManager,
     private val networkConnection: Flow<String?>? = null,
 ) : LocalTranscriptionService {
     companion object {
@@ -104,39 +104,42 @@ class HybridTranscriptionService(
 
     override val modelPrompts: SharedFlow<SpeechModelPrompt> = _modelPrompts.asSharedFlow()
 
+    private val fallbackInitialized = Channel<Boolean>(Channel.CONFLATED).apply { trySend(true) }
+
+    private fun localEngine(): LocalAsrEngine? = localEngines.resolve(sttConfig.localEngineId)
+
     // Diagnostics consumed by the bug report STT summary.
     val configuredMode get() = sttConfig.mode
     val configuredModel get() = sttConfig.modelName
     val configuredLanguage get() = sttConfig.spokenLanguage
     val lastSuccessfulMode get() = _lastSuccessfulMode
-    val lastModelUsed get() = _lastModelUsed ?: cactus.lastModelUsed
-    val isModelReady get() = cactus.isModelReady
+    val lastModelUsed get() = _lastModelUsed ?: sttConfig.localModelId
+    val isModelReady get() = localEngine()?.isModelReady == true
 
-    override val onInitialized: Channel<Boolean> get() = cactus.onInitialized
+    override val onInitialized: Channel<Boolean> get() = localEngine()?.onInitialized ?: fallbackInitialized
 
     override fun earlyInit() {
         val mode = sttConfig.mode
         if (!mode.usesLocalCactus()) return
         if (shouldWarmUpLocalModel(mode, connection = null)) {
-            cactus.earlyInit()
+            localEngine()?.earlyInit()
             return
         }
         val connection = networkConnection ?: return
         scope.launch {
             val current = withTimeoutOrNull(connectionQueryTimeout) { connection.first() }
-            if (shouldWarmUpLocalModel(mode, current)) cactus.earlyInit()
+            if (shouldWarmUpLocalModel(mode, current)) localEngine()?.earlyInit()
         }
     }
 
     override suspend fun isAvailable(): Boolean {
         return when (configuredMode) {
-            CactusSTTMode.RemoteOnly -> wisprFlow.isAvailable() || kirinki.isAvailable()
-            CactusSTTMode.LocalOnly -> cactus.isLocalAvailable()
+            CactusSTTMode.RemoteOnly -> remoteAvailable()
+            CactusSTTMode.LocalOnly -> localEngine()?.isAvailable() == true
             CactusSTTMode.RemoteFirst, CactusSTTMode.LocalFirst ->
-                wisprFlow.isAvailable() || kirinki.isAvailable() || cactus.isModelReady
+                remoteAvailable() || localEngine()?.isAvailable() == true
             CactusSTTMode.PlatformOnly ->
-                (platform.isAvailable() && platform.isAuthorized()) ||
-                    wisprFlow.isAvailable() || kirinki.isAvailable()
+                (platform.isAvailable() && platform.isAuthorized()) || remoteAvailable()
             // Rebble modes are dispatched by STTRouter and never reach this service.
             CactusSTTMode.RebbleOnly,
             CactusSTTMode.RebbleFirst,
@@ -151,11 +154,13 @@ class HybridTranscriptionService(
         val localFallback: Boolean = false,
     )
 
-    private suspend fun remoteAvailable(): Boolean = wisprFlow.isAvailable() || kirinki.isAvailable()
+    private suspend fun remoteAvailable(): Boolean = when (sttConfig.cloudBackend) {
+        is CloudAsrBackend.OpenAiCompatible -> customCloud.isAvailable()
+        CloudAsrBackend.Core -> wisprFlow.isAvailable() || kirinki.isAvailable()
+    }
 
-    private fun cactusModelAvailability(): SpeechModelAvailability = when {
-        cactus.isLocalAvailable() -> SpeechModelAvailability.Installed
-        modelDownloads.downloadStatus.value.inProgress -> SpeechModelAvailability.Downloading
+    private suspend fun localModelAvailability(): SpeechModelAvailability = when {
+        localEngine()?.models()?.isNotEmpty() == true -> SpeechModelAvailability.Installed
         else -> SpeechModelAvailability.NotDownloaded
     }
 
@@ -193,6 +198,11 @@ class HybridTranscriptionService(
         willFallbackLocal: Boolean,
         initialTimeout: Duration = if (willFallbackLocal) 7.seconds else 10.seconds // We reduce the timeout if we have the potential to fall back locally since some consumers (e.g. pebble firmware) have hard timeouts.
     ): TranscriptionSessionStatus.Transcription {
+        val cloudBackend = sttConfig.cloudBackend
+        if (cloudBackend is CloudAsrBackend.OpenAiCompatible) {
+            return transcribeCustomCloud(cloudBackend, audio, sampleRate, language, initialTimeout)
+        }
+
         suspend fun transcribeKirinki() = try {
             kirinki.transcribe(
                 audioStreamFrames = flowOf(audio),
@@ -261,6 +271,31 @@ class HybridTranscriptionService(
         }
     }
 
+    private suspend fun transcribeCustomCloud(
+        backend: CloudAsrBackend.OpenAiCompatible,
+        audio: ByteArray,
+        sampleRate: Int,
+        language: STTLanguage,
+        initialTimeout: Duration,
+    ): TranscriptionSessionStatus.Transcription {
+        val model = backend.model.ifBlank { "custom" }
+        return try {
+            val result = withTimeout(initialTimeout) {
+                customCloud.transcribe(
+                    audioStreamFrames = flowOf(audio),
+                    sampleRate = sampleRate,
+                    language = language,
+                ).filterIsInstance<TranscriptionSessionStatus.Transcription>().first()
+            }
+            analytics.logTranscriptionSuccess(model)
+            result
+        } catch (e: Exception) {
+            if (e !is TimeoutCancellationException && e is CancellationException) throw e
+            analytics.logTranscriptionFailure(model, transcriptionFailureReason(e), e.message)
+            throw e
+        }
+    }
+
     private suspend fun route(
         audio: ByteArray,
         sampleRate: Int,
@@ -287,10 +322,16 @@ class HybridTranscriptionService(
             )
 
         suspend fun local(cloudFallback: Boolean, reserve: Duration = Duration.ZERO): String =
-            onDeviceLeg(sttConfig.mode, cloudFallback, { cactusModelAvailability() }) {
-                cactus.transcribeLocal(
-                    audio,
-                    sampleRate,
+            onDeviceLeg(sttConfig.mode, cloudFallback, { localModelAvailability() }) {
+                val engine = localEngine()
+                    ?: throw TranscriptionException.TranscriptionRequiresDownload("No local speech engine")
+                val modelId = sttConfig.localModelId ?: engine.models().firstOrNull()?.id
+                    ?: throw TranscriptionException.TranscriptionRequiresDownload("No local speech model imported")
+                engine.transcribe(
+                    modelId = modelId,
+                    audio = audio,
+                    sampleRate = sampleRate,
+                    language = (language as? STTLanguage.Specific)?.languageCodes?.firstOrNull(),
                     timeout = localTimeout(audio, sampleRate, remaining(), reserve),
                 )
             }

@@ -65,7 +65,9 @@ import coredevices.ring.util.trace.RingTraceSession
 import coredevices.ring.agent.DefaultCaptureType
 import coredevices.util.models.CactusSTTMode
 import coredevices.util.queue.TaskStatus
+import coredevices.util.transcription.LocalLmEngines
 import coredevices.util.transcription.TranscriptionService
+import coredevices.util.transcription.UnavailableLocalLmEngine
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -289,6 +291,7 @@ class RecordingProcessingQueueTest {
         factory { p -> IndexAgentNenya(get(), p.getOrNull() ?: emptyList()) }
         factory { p -> SearchAgentNenya(get(), get(), get(), p.getOrNull() ?: emptyList()) }
         singleOf(::AgentFactory)
+        single { LocalLmEngines(listOf(UnavailableLocalLmEngine())) }
         single<SystemOneAgent> { NenyaSystemOneAgent(get()) }
         singleOf(::RecordingIntentClassifier)
         single {

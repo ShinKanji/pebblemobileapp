@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.set
 import coredevices.util.models.CactusSTTMode
+import coredevices.util.models.CloudAsrBackend
 import io.rebble.libpebblecommon.database.entity.QuietTimeSchedule
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,6 +104,8 @@ data class CoreConfig(
     val weatherUnits: WeatherUnit? = null,
     val showAllSettingsTab: Boolean = false,
     val sttConfig: STTConfig = STTConfig(),
+    /** On-device language model used by the local Index agent. */
+    val lmConfig: LmConfig = LmConfig(),
     val interceptPKJSWeather: Boolean = true,
     val regularSyncInterval: Duration = 6.hours,
     val weatherSyncInterval: Duration = 1.hours,
@@ -135,4 +138,18 @@ data class STTConfig(
     val modelName: String? = null,
     /** ISO 639-1 language code. Null means auto-detect. */
     val spokenLanguage: String? = null,
+    /** Which cloud service the remote transcription legs use. */
+    val cloudBackend: CloudAsrBackend = CloudAsrBackend.Core,
+    /** Id of the [coredevices.util.transcription.LocalAsrEngine] to run on-device. */
+    val localEngineId: String? = null,
+    /** Imported model selected for on-device inference. */
+    val localModelId: String? = null,
+)
+
+@Serializable
+data class LmConfig(
+    /** Id of the [coredevices.util.transcription.LocalLmEngine] to run on-device. */
+    val engineId: String? = null,
+    /** Imported model selected for the local agent. */
+    val modelId: String? = null,
 )

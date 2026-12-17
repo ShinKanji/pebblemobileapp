@@ -1100,6 +1100,14 @@ Data charges may apply, Wi-Fi is recommended.</string>
     <string name="settings_show_debug_options_desc">Show some extra debug options around the app - not useful for most users (contains some options which might break your watch)</string>
     <string name="settings_offline_stt">Offline Speech Recognition</string>
     <string name="settings_manage_offline_models">Manage Offline Models</string>
+    <string name="settings_import_local_model">Import Local Model</string>
+    <string name="settings_cloud_service_core">Wispr Flow (Core)</string>
+    <string name="settings_cloud_service_custom">Custom endpoint</string>
+    <string name="settings_local_speech_model">Local Speech Model</string>
+    <string name="settings_custom_endpoint_title">Custom Speech Endpoint</string>
+    <string name="settings_custom_endpoint_url">Endpoint URL</string>
+    <string name="settings_custom_endpoint_api_key">API key (optional)</string>
+    <string name="settings_custom_endpoint_model">Model</string>
     <string name="settings_system_speech_model">System Speech Model</string>
     <string name="settings_spoken_language">Spoken Language</string>
     <string name="settings_cloud_recognition_provider">Cloud Recognition Provider</string>

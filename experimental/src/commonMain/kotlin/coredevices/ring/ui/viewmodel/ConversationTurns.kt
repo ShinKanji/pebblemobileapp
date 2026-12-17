@@ -20,7 +20,7 @@ import coredevices.indexai.data.entity.answerTag
 import coredevices.indexai.data.entity.RecordingEntryEntity
 import coredevices.mcp.client.LazyLoadingMcpSession
 import coredevices.mcp.data.SemanticResult
-import coredevices.ring.agent.IndexAgentCactus
+import coredevices.ring.agent.isLocalLanguageModel
 import coredevices.ring.agent.confirmation.confirmationRequest
 import coredevices.ring.agent.builtin_servlets.plugins.ReadSourceTool
 import org.jetbrains.compose.resources.pluralStringResource
@@ -175,7 +175,7 @@ fun conversationTurns(
                 }
             }
             MessageRole.assistant -> {
-                if (doc.language_model_used?.startsWith(IndexAgentCactus.LANGUAGE_MODEL_PREFIX) == true) offline = true
+                if (doc.language_model_used.isLocalLanguageModel()) offline = true
                 doc.content?.trim()?.takeIf { it.isNotBlank() }?.let { content ->
                     val searchAnswer = doc.answerTag?.takeIf { it.cliffsnotes != null || it.sources.isNotEmpty() }
                     parts += searchAnswer?.let { answerPart(content, it) } ?: AssistantPart.Reply(content)

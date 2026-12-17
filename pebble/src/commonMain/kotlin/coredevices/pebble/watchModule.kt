@@ -290,7 +290,7 @@ val watchModule = module {
         STTRouter(
             cactus = get(),
             rebble = get(),
-            cactusService = get(),
+            localEngines = get(),
             coreConfigFlow = get(),
             audioFrameDecoder = get(),
         )

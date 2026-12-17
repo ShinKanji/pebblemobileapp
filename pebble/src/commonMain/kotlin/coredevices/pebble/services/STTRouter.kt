@@ -4,7 +4,7 @@ import co.touchlab.kermit.Logger
 import io.rebble.libpebblecommon.voice.decodeAll
 import coredevices.util.CoreConfigFlow
 import coredevices.util.models.CactusSTTMode
-import coredevices.util.transcription.CactusTranscriptionService
+import coredevices.util.transcription.LocalAsrEngines
 import coredevices.util.transcription.TranscriptionException
 import io.ktor.utils.io.CancellationException
 import io.rebble.libpebblecommon.voice.AudioFrameDecoder
@@ -30,7 +30,7 @@ import kotlin.time.TimeSource
 class STTRouter(
     private val cactus: HybridTranscription,
     private val rebble: RebbleAsrTranscription,
-    private val cactusService: CactusTranscriptionService,
+    private val localEngines: LocalAsrEngines,
     private val coreConfigFlow: CoreConfigFlow,
     private val audioFrameDecoder: AudioFrameDecoder,
 ) : TranscriptionProvider {
@@ -123,9 +123,16 @@ class STTRouter(
     ): TranscriptionResult {
         val pcm = audioFrameDecoder.decodeAll(encoderInfo, flowOf(*frames.toTypedArray())).readByteArray()
         return try {
-            val text = cactusService.transcribeLocalForFallback(
+            val stt = coreConfigFlow.value.sttConfig
+            val engine = localEngines.resolve(stt.localEngineId)
+                ?: throw TranscriptionException.TranscriptionRequiresDownload("No local speech engine")
+            val modelId = stt.localModelId ?: engine.models().firstOrNull()?.id
+                ?: throw TranscriptionException.TranscriptionRequiresDownload("No local speech model imported")
+            val text = engine.transcribe(
+                modelId = modelId,
                 audio = pcm,
                 sampleRate = encoderInfo.sampleRate.toInt(),
+                language = stt.spokenLanguage,
                 timeout = timeout,
             )
             TranscriptionResult.Success(

@@ -57,12 +57,18 @@ import coredevices.util.Platform
 import coredevices.util.models.CactusSTTMode
 import coredevices.util.queue.TaskStatus
 import coredevices.util.transcription.CactusModelPathProvider
-import coredevices.util.transcription.CactusTranscriptionService
 import coredevices.util.transcription.HybridTranscriptionService
 import coredevices.util.transcription.KirinkiTranscriptionService
+import coredevices.util.transcription.LocalAsrEngine
+import coredevices.util.transcription.LocalAsrEngines
+import coredevices.util.transcription.LocalLmEngines
+import coredevices.util.transcription.LocalModel
 import coredevices.util.transcription.LocalTranscriptionService
 import coredevices.util.transcription.NoOpInferenceBoost
+import coredevices.util.transcription.OpenAiCompatibleTranscriptionService
 import coredevices.util.transcription.PlatformSpeechRecognizer
+import coredevices.util.transcription.UnavailableLocalAsrEngine
+import coredevices.util.transcription.UnavailableLocalLmEngine
 import coredevices.util.models.ModelDownloadManager
 import coredevices.util.transcription.TranscriptionService
 import coredevices.util.CoreConfig
@@ -72,6 +78,7 @@ import coredevices.api.WisprFlowAuth
 import coredevices.mcp.data.SemanticResult
 import coredevices.ring.model.CactusModelProvider
 import com.russhwolf.settings.SharedPreferencesSettings
+import DocumentAttachment
 import coredevices.firestore.PebbleUser
 import coredevices.libindex.database.repository.RingTransferRepository
 import coredevices.ring.agent.builtin_servlets.messaging.ApprovedBeeperContact
@@ -594,12 +601,13 @@ class RingRecordingE2ETest {
                 override fun recordHeartbeatDuration(name: String, duration: Duration) {}
             }
         }
-        single {
-            CactusTranscriptionService(get(), get<CactusModelPathProvider>(), get(), NoOpInferenceBoost(), get())
-        }
         single { ModelDownloadManager(context) }
+        single { OpenAiCompatibleTranscriptionService(get()) }
+        single<LocalAsrEngine> { UnavailableLocalAsrEngine() }
+        single { LocalAsrEngines(getAll()) }
+        single { LocalLmEngines(listOf(UnavailableLocalLmEngine())) }
         single {
-            HybridTranscriptionService(get(), get(), get(), get(), get(), PlatformSpeechRecognizer(), get())
+            HybridTranscriptionService(get(), get(), get(), get(), get(), get(), PlatformSpeechRecognizer())
         } binds arrayOf(TranscriptionService::class, LocalTranscriptionService::class)
 
         // MCP tools

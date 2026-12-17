@@ -46,10 +46,15 @@ android {
     }
 
     defaultConfig {
-        applicationId = "coredevices.coreapp"
+        // CI overrides this to install alongside an existing Pebble install.
+        applicationId = "coredevices.coreapp" +
+            (providers.gradleProperty("applicationIdSuffix").orNull ?: "")
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["pebblekitClassicAuthority"] =
+            providers.gradleProperty("pebblekitClassicAuthority").orNull
+                ?: "com.getpebble.android.provider.basalt"
         ndk {
             //noinspection ChromeOsAbiSupport
             abiFilters += setOf("armeabi-v7a", "arm64-v8a")

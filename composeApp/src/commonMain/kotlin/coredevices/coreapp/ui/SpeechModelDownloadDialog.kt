@@ -56,8 +56,6 @@ fun SpeechModelDownloadDialog(onDismiss: () -> Unit) {
     when {
         config.sttConfig.mode == CactusSTTMode.PlatformOnly ->
             PlatformModelDownloadDialog(config.sttConfig.spokenLanguage, onDismiss)
-        config.sttConfig.mode.usesLocalCactus() ->
-            CactusModelDownloadDialog(config.sttConfig.modelName, onDismiss)
         else -> ModelDownloadDialog(
             message = stringResource(Res.string.speech_download_not_needed),
             downloadLabel = null,
@@ -80,55 +78,6 @@ private fun PlatformModelDownloadDialog(spokenLanguage: String?, onDismiss: () -
         downloadLabel = stringResource(Res.string.speech_download_model).takeIf { platformModelNeedsDownload(availability, download) },
         progress = (download as? ModelDownloadStatus.Downloading)?.progress,
         onDownload = { recognizer.downloadModel(spokenLanguage) },
-        onDismiss = onDismiss,
-    )
-}
-
-@Composable
-private fun CactusModelDownloadDialog(modelName: String?, onDismiss: () -> Unit) {
-    val modelManager: ModelManager = koinInject()
-    val configHolder: CoreConfigHolder = koinInject()
-    val scope = rememberCoroutineScope()
-    val download by modelManager.modelDownloadStatus.collectAsState()
-    val slug = modelName ?: modelManager.getRecommendedSTTModel().modelSlug
-    val model by produceState<ModelInfo?>(null, slug) {
-        value = withContext(Dispatchers.Default) {
-            modelManager.getAvailableSTTModels().firstOrNull { it.slug == slug }
-        }
-    }
-    val downloaded by produceState(false, slug, download) {
-        value = withContext(Dispatchers.Default) { slug in modelManager.getDownloadedSTTModelSlugs() }
-    }
-    val downloading = download is ModelDownloadStatus.Downloading
-    ModelDownloadDialog(
-        message = when {
-            download is ModelDownloadStatus.Scheduled -> {
-                stringResource(Res.string.speech_download_scheduled)
-            }
-            downloading -> stringResource(Res.string.speech_download_downloading)
-            downloaded -> stringResource(Res.string.speech_download_downloaded)
-            else -> stringResource(Res.string.speech_download_needed)
-        },
-        downloadLabel = model?.let { stringResource(Res.string.speech_download_with_size, it.sizeInMB.toString()) }
-            ?.takeUnless { downloading || downloaded || download is ModelDownloadStatus.Scheduled },
-        progress = when (val d = download) {
-            is ModelDownloadStatus.Downloading -> {
-                d.progress
-            }
-            is ModelDownloadStatus.Scheduled -> {
-                -1f
-            }
-            else -> null
-        },
-        onDownload = {
-            val info = model ?: return@ModelDownloadDialog
-            scope.launch {
-                if (modelManager.downloadSTTModel(info, allowMetered = true) && modelName == null) {
-                    val current = configHolder.config.value
-                    configHolder.update(current.copy(sttConfig = current.sttConfig.copy(modelName = info.slug)))
-                }
-            }
-        },
         onDismiss = onDismiss,
     )
 }

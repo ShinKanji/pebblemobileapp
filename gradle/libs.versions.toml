@@ -6,6 +6,7 @@ agp = "9.5.2"
 kotlin = "2.5.0"
 jvm-toolchain = "17"
 ktor = "3.6.1"
+geniex = "0.13.0"
 coroutine = "1.11.0"
 serialization = "1.13.0"
 sqlite = "2.7.1"
@@ -183,5 +184,6 @@ compass-geocoder-mobile = { module = "dev.jordond.compass:geocoder-mobile", vers
 compass-autocomplete = { module = "dev.jordond.compass:autocomplete", version.ref = "compass" }
 compass-autocomplete-mobile = { module = "dev.jordond.compass:autocomplete-mobile", version.ref = "compass" }
 health-kmp = { module = "com.viktormykhailiv:health-kmp", version.ref = "health-kmp" }
+geniex-android = { module = "com.qualcomm.qti:geniex-android", version.ref = "geniex" }
 swmansion-kmpMaps-core = { module = "com.swmansion.kmpmaps:core", version.ref = "kmpMaps" }
 highlights = { module = "dev.snipme:highlights", version.ref = "highlights" }

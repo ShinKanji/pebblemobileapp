@@ -12,6 +12,7 @@ import coredevices.libindex.database.BasePreferences
 import coredevices.libindex.di.libIndexModule
 import coredevices.ring.BuildKonfig
 import coredevices.ring.agent.IndexAgentCactus
+import coredevices.ring.agent.IndexAgentGenieX
 import coredevices.ring.model.CactusModelProvider
 import coredevices.ring.transcription.InferenceBoostProvider
 import coredevices.ring.transcription.NoOpInferenceBoostProvider
@@ -349,7 +350,7 @@ val experimentalModule = module {
     factory { p -> SearchAgentNenya(get(), get(), get(), p.getOrNull() ?: emptyList()) }
     single { CactusModelProvider() }
     single<CactusModelPathProvider> { get<CactusModelProvider>() }
-    factory { p -> IndexAgentCactus(get<CactusModelProvider>(), p.getOrNull() ?: emptyList(), getOrNull<InferenceBoostProvider>() ?: NoOpInferenceBoostProvider()) }
+    factory { p -> IndexAgentGenieX(get(), p.getOrNull() ?: emptyList()) }
     singleOf(::AgentFactory)
     single {
         IntentAgentRouter(

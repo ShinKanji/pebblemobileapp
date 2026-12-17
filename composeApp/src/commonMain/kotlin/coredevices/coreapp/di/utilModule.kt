@@ -41,8 +41,9 @@ import coredevices.util.OAuthRedirectHandler
 import coredevices.util.models.ModelManager
 import coredevices.util.sync.SyncHandler
 import coredevices.util.sync.SyncManager
-import coredevices.util.transcription.CactusModelPathProvider
-import coredevices.util.transcription.CactusTranscriptionService
+import coredevices.util.transcription.LocalAsrEngines
+import coredevices.util.transcription.LocalLmEngines
+import coredevices.util.transcription.OpenAiCompatibleTranscriptionService
 import coredevices.util.transcription.HybridTranscriptionService
 import coredevices.util.transcription.KirinkiTranscriptionService
 import coredevices.util.transcription.LocalTranscriptionService
@@ -109,25 +110,10 @@ val utilModule = module {
     singleOf(::AppstorePluginStore) bind PluginStore::class
     single { ConfigPageClosedListener(get<DefaultDestinationPrompter>()::configPageClosed) }
     singleOf(::WisprFlowAuth)
-    single {
-        CactusTranscriptionService(
-            get(),
-            getOrNull<CactusModelPathProvider>() ?: object : CactusModelPathProvider {
-                override suspend fun getSTTModelPath(modelName: String, version: String): String = throw IllegalStateException("CactusModelPathProvider not available")
-                override suspend fun getLMModelPath(): String = throw IllegalStateException("CactusModelPathProvider not available")
-                override fun isModelDownloaded(modelName: String): Boolean = false
-                override fun getDownloadedModels(): List<String> = emptyList()
-                override fun getIncompatibleModels(): List<String> = emptyList()
-                override fun deleteModel(modelName: String) {}
-                override fun getModelSizeBytes(modelName: String): Long = 0L
-                override fun initTelemetry() {}
-            },
-            get(),
-            getOrNull<coredevices.util.transcription.InferenceBoost>() ?: coredevices.util.transcription.NoOpInferenceBoost(),
-            get(),
-        )
-    }
     singleOf(::PlatformSpeechRecognizer)
+    single { OpenAiCompatibleTranscriptionService(get()) }
+    single { LocalAsrEngines(getAll()) }
+    single { LocalLmEngines(getAll()) }
     single {
         HybridTranscriptionService(get(), get(), get(), get(), get(), get(), get(), getOrNull<PhoneNetworkMonitor>()?.connection)
     } binds arrayOf(TranscriptionService::class, LocalTranscriptionService::class)

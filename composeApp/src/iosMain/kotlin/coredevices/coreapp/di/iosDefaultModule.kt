@@ -30,6 +30,10 @@ import coredevices.util.integrations.IosOAuthLauncher
 import coredevices.util.integrations.OAuthLauncher
 import coredevices.util.models.CactusSTTMode
 import coredevices.util.models.ModelDownloadManager
+import coredevices.util.transcription.LocalAsrEngine
+import coredevices.util.transcription.LocalLmEngine
+import coredevices.util.transcription.UnavailableLocalAsrEngine
+import coredevices.util.transcription.UnavailableLocalLmEngine
 import coredevices.util.sync.IosSyncScheduler
 import coredevices.util.sync.SyncManager
 import coredevices.util.sync.SyncScheduler
@@ -87,4 +91,6 @@ val iosDefaultModule = module {
         )
     }
     singleOf(::ModelDownloadManager)
+    single<LocalAsrEngine> { UnavailableLocalAsrEngine() }
+    single<LocalLmEngine> { UnavailableLocalLmEngine() }
 }

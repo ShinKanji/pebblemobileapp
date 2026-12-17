@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -120,6 +121,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.ViewModel
 import co.touchlab.kermit.Logger
+import rememberOpenDocumentLauncher
 import com.cactus.isCactusSupported
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.set
@@ -244,6 +246,14 @@ import coreapp.pebble.generated.resources.settings_log_notifications_desc
 import coreapp.pebble.generated.resources.settings_log_sensitive
 import coreapp.pebble.generated.resources.settings_log_sensitive_desc
 import coreapp.pebble.generated.resources.settings_manage_offline_models
+import coreapp.pebble.generated.resources.settings_import_local_model
+import coreapp.pebble.generated.resources.settings_cloud_service_core
+import coreapp.pebble.generated.resources.settings_cloud_service_custom
+import coreapp.pebble.generated.resources.settings_local_speech_model
+import coreapp.pebble.generated.resources.settings_custom_endpoint_title
+import coreapp.pebble.generated.resources.settings_custom_endpoint_url
+import coreapp.pebble.generated.resources.settings_custom_endpoint_api_key
+import coreapp.pebble.generated.resources.settings_custom_endpoint_model
 import coreapp.pebble.generated.resources.settings_model_download_failed
 import coreapp.pebble.generated.resources.settings_music_seek
 import coreapp.pebble.generated.resources.settings_music_seek_desc
@@ -391,6 +401,7 @@ import coreapp.pebble.generated.resources.settings_year_of_birth_desc
 import coreapp.pebble.generated.resources.wispr_flow_logo_black
 import coreapp.pebble.generated.resources.wispr_flow_logo_white
 import coreapp.util.generated.resources.Res as UtilRes
+import coreapp.util.generated.resources.save
 import coreapp.util.generated.resources.automatic
 import coreapp.util.generated.resources.permission_description_send_sms
 import coreapp.util.generated.resources.cancel
@@ -431,12 +442,15 @@ import coredevices.util.PermissionRequester
 import coredevices.util.STTConfig
 import coredevices.util.emailOrNull
 import coredevices.util.models.CactusSTTMode
+import coredevices.util.models.CloudAsrBackend
 import coredevices.util.models.ModelDownloadStatus
 import coredevices.util.models.ModelInfo
 import coredevices.util.models.ModelManager
 import coredevices.util.models.RecommendedModel
 import coredevices.util.models.inProgress
 import coredevices.util.rememberUiContext
+import coredevices.util.transcription.LocalAsrEngines
+import coredevices.util.transcription.LocalModel
 import coredevices.util.transcription.PlatformSpeechRecognizer
 import coredevices.util.transcription.SpeechModelAvailability
 import coredevices.util.transcription.SpokenLanguageOptions
@@ -812,6 +826,7 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
     var showSignInDialog by remember { mutableStateOf(false) }
     var debugOptionsEnabled by remember { mutableStateOf(settings.showDebugOptions()) }
     var pendingSTTModeDialog by remember { mutableStateOf<CactusSTTMode?>(null) }
+    var showCloudEndpointDialog by remember { mutableStateOf(false) }
     var showSpokenLanguageDialog by remember { mutableStateOf(false) }
     val recommendedSTTModel = modelManager.getRecommendedSTTModel()
     val modelDownloadState by modelManager.modelDownloadStatus.collectAsState()
@@ -901,6 +916,19 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
             }
         )
     }
+    if (showCloudEndpointDialog) {
+        CustomCloudEndpointDialog(
+            initial = coreConfig.sttConfig.cloudBackend as? CloudAsrBackend.OpenAiCompatible
+                ?: CloudAsrBackend.OpenAiCompatible(),
+            onSave = { updated ->
+                coreConfigHolder.update(
+                    coreConfig.copy(sttConfig = coreConfig.sttConfig.copy(cloudBackend = updated))
+                )
+                showCloudEndpointDialog = false
+            },
+            onDismiss = { showCloudEndpointDialog = false },
+        )
+    }
     if (showHealthStatsDialog) {
         HealthStatsDialog(
             libPebble = libPebble,
@@ -943,12 +971,40 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
     val experimentalDevices by enableExperimentalDevices.enabled.collectAsState()
     val appUpdateTracker: AppUpdateTracker = koinInject()
     val showChangelogBadge = remember { appUpdateTracker.appWasUpdated.value }
-    val hasOfflineModels by produceState(false) {
-        withContext(Dispatchers.Default) {
-            value = modelManager.getDownloadedModelSlugs().any { it.startsWith("parakeet", false) }
+    val localEngines: LocalAsrEngines = koinInject()
+    val localEngine = remember(localEngines) { localEngines.all.firstOrNull() }
+    var importedLocalModels by remember { mutableStateOf<List<LocalModel>>(emptyList()) }
+    var pendingImportMode by remember { mutableStateOf<CactusSTTMode?>(null) }
+    val hasOfflineModels = importedLocalModels.isNotEmpty()
+    val localEngineAvailable by produceState(false) {
+        value = localEngine?.isAvailable() == true
+    }
+    val importLocalModel = rememberOpenDocumentLauncher { files ->
+        val engine = localEngine
+        if (files != null && engine != null) {
+            scope.launch {
+                val imported = runCatching {
+                    engine.importModel(
+                        files.firstOrNull()?.fileName?.substringBeforeLast('.') ?: "imported-model",
+                        files,
+                    )
+                }.getOrNull()
+                importedLocalModels = engine.models()
+                if (imported != null) {
+                    coreConfigHolder.update(
+                        coreConfig.copy(
+                            sttConfig = coreConfig.sttConfig.copy(
+                                mode = pendingImportMode ?: coreConfig.sttConfig.mode,
+                                localModelId = imported.id,
+                            )
+                        )
+                    )
+                }
+                pendingImportMode = null
+            }
         }
     }
-    val cactusSupported = remember { isCactusSupported() }
+    LaunchedEffect(localEngine) { importedLocalModels = localEngine?.models().orEmpty() }
     val bootConfigProvider: BootConfigProvider = koinInject()
     val rebbleVoiceAvailable by produceState(false, loggedIn) {
         value = withContext(Dispatchers.Default) {
@@ -2171,13 +2227,15 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
                             showSignInDialog = true
                         } else if (isPlatform && !platformSttAvailable) {
                             scope.launch { snackbarDisplay.showSnackbar(getString(Res.string.settings_stt_no_system_support)) }
-                        } else if (it != CactusSTTMode.RemoteOnly && !isPlatform && !cactusSupported) {
+                        } else if (it != CactusSTTMode.RemoteOnly && !isPlatform && !localEngineAvailable) {
                             scope.launch { snackbarDisplay.showSnackbar(getString(Res.string.settings_stt_no_local_support)) }
-                        } else if (it != CactusSTTMode.LocalOnly && !isPlatform && !isRebble && coreUser == null) {
-                            scope.launch { snackbarDisplay.showSnackbar(getString(Res.string.settings_stt_cloud_requires_sign_in)) }
-                            showSignInDialog = true
                         } else if (needsLocal && !hasOfflineModels) {
-                            pendingSTTModeDialog = it
+                            if (localEngine?.supportsModelImport == true) {
+                                pendingImportMode = it
+                                importLocalModel(listOf("*/*"))
+                            } else {
+                                pendingSTTModeDialog = it
+                            }
                         } else {
                             coreConfigHolder.update(
                                 coreConfig.copy(
@@ -2230,6 +2288,15 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
                         }
                     },
                 ),
+                basicSettingsActionItem(
+                    title = SettingsText(Res.string.settings_import_local_model),
+                    description = importedLocalModels.firstOrNull()?.let { SettingsText(it.displayName) },
+                    keywords = "import local model speech recognition geniex",
+                    topLevelType = TopLevelType.Phone,
+                    section = Section.Speech,
+                    show = { localEngine?.supportsModelImport == true },
+                    action = { importLocalModel(listOf("*/*")) },
+                ),
                 navBarNav?.let { nav -> basicSettingsActionItem(
                     title = SettingsText(Res.string.settings_manage_offline_models),
                     description = if (coreConfig.sttConfig.mode == CactusSTTMode.LocalOnly ||
@@ -2242,11 +2309,12 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
                     topLevelType = TopLevelType.Phone,
                     section = Section.Speech,
                     show = {
-                        coreConfig.sttConfig.mode !in setOf(
-                            CactusSTTMode.RemoteOnly,
-                            CactusSTTMode.RebbleOnly,
-                            CactusSTTMode.PlatformOnly,
-                        ) || hasOfflineModels
+                        localEngine?.supportsModelImport != true &&
+                            (coreConfig.sttConfig.mode !in setOf(
+                                CactusSTTMode.RemoteOnly,
+                                CactusSTTMode.RebbleOnly,
+                                CactusSTTMode.PlatformOnly,
+                            ) || hasOfflineModels)
                     },
                     action = {
                         nav.navigateTo(PebbleNavBarRoutes.OfflineModelsRoute)
@@ -2273,31 +2341,45 @@ fun rememberSettingsItemsState(navBarNav: NavBarNav?, snackbarDisplay: SnackbarD
                     section = Section.Speech,
                     action = { showSpokenLanguageDialog = true },
                 ),
-                SettingsItem(
+                basicSettingsDropdownItem(
                     title = SettingsText(Res.string.settings_cloud_recognition_provider),
-                    isDebugSetting = false,
                     topLevelType = TopLevelType.Phone,
                     section = Section.Speech,
-                    keywords = "",
-                    item = {
-                        val logo = if (currentColorScheme().isDark) {
-                            Res.drawable.wispr_flow_logo_white
-                        } else {
-                            Res.drawable.wispr_flow_logo_black
-                        }
-                        ListItem(
-                            headlineContent = { Text(stringResource(Res.string.settings_cloud_recognition_provider)) },
-                            trailingContent = {
-                                Image(
-                                    painter = painterResource(logo),
-                                    contentDescription = "Wispr Flow",
-                                    modifier = Modifier.height(20.dp),
-                                )
-                            },
-                            shadowElevation = ELEVATION,
+                    items = listOf(CloudAsrBackend.Core, CloudAsrBackend.OpenAiCompatible()),
+                    selectedItem = coreConfig.sttConfig.cloudBackend,
+                    onItemSelected = { backend ->
+                        coreConfigHolder.update(
+                            coreConfig.copy(sttConfig = coreConfig.sttConfig.copy(cloudBackend = backend))
                         )
-                    }
+                        if (backend is CloudAsrBackend.OpenAiCompatible) showCloudEndpointDialog = true
+                    },
+                    itemText = { backend ->
+                        when (backend) {
+                            CloudAsrBackend.Core -> stringResource(Res.string.settings_cloud_service_core)
+                            is CloudAsrBackend.OpenAiCompatible -> stringResource(Res.string.settings_cloud_service_custom)
+                        }
+                    },
+                    keywords = "cloud speech recognition wispr custom endpoint openai",
                 ),
+                importedLocalModels.takeIf { it.isNotEmpty() }?.let { models ->
+                    val selectedLocalModel = models.firstOrNull {
+                        it.id == coreConfig.sttConfig.localModelId
+                    } ?: models.first()
+                    basicSettingsDropdownItem(
+                        title = SettingsText(Res.string.settings_local_speech_model),
+                        topLevelType = TopLevelType.Phone,
+                        section = Section.Speech,
+                        items = models,
+                        selectedItem = selectedLocalModel,
+                        onItemSelected = { model ->
+                            coreConfigHolder.update(
+                                coreConfig.copy(sttConfig = coreConfig.sttConfig.copy(localModelId = model.id))
+                            )
+                        },
+                        itemText = { it.displayName },
+                        keywords = "local speech model geniex",
+                    )
+                },
                 basicSettingsToggleItem(
                     title = SettingsText(Res.string.settings_ignore_other_pebble_apps),
                     description = SettingsText(Res.string.settings_ignore_other_pebble_apps_desc),
@@ -3789,5 +3871,59 @@ enum class WeatherSyncInterval(
 
     companion object {
         fun from(period: Duration): WeatherSyncInterval = entries.find { it.period == period } ?: OneHour
+    }
+}
+
+@Composable
+private fun CustomCloudEndpointDialog(
+    initial: CloudAsrBackend.OpenAiCompatible,
+    onSave: (CloudAsrBackend.OpenAiCompatible) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var url by remember { mutableStateOf(initial.url) }
+    var apiKey by remember { mutableStateOf(initial.apiKey.orEmpty()) }
+    var model by remember { mutableStateOf(initial.model) }
+    M3Dialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.settings_custom_endpoint_title)) },
+        buttons = {
+            TextButton(onClick = onDismiss) { Text(stringResource(UtilRes.string.cancel)) }
+            TextButton(
+                enabled = url.isNotBlank(),
+                onClick = {
+                    onSave(
+                        CloudAsrBackend.OpenAiCompatible(
+                            url = url.trim(),
+                            apiKey = apiKey.trim().ifBlank { null },
+                            model = model.trim().ifBlank { "whisper-1" },
+                        )
+                    )
+                },
+            ) { Text(stringResource(UtilRes.string.save)) }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text(stringResource(Res.string.settings_custom_endpoint_url)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text(stringResource(Res.string.settings_custom_endpoint_api_key)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it },
+                label = { Text(stringResource(Res.string.settings_custom_endpoint_model)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

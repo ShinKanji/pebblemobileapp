@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<resources>
+    <string name="settings_speech_cloud_service">Cloud Service</string>
+    <string name="settings_speech_cloud_sheet_subtitle">Where cloud transcription requests are sent</string>
+    <string name="settings_speech_cloud_core">Wispr Flow (Core)</string>
+    <string name="settings_speech_cloud_core_detail">Built-in service, requires a Core account</string>
+    <string name="settings_speech_cloud_custom">Custom endpoint</string>
+    <string name="settings_speech_cloud_custom_detail">Your own OpenAI-compatible server</string>
+    <string name="settings_speech_custom_endpoint">Endpoint</string>
+    <string name="settings_speech_custom_title">Custom Speech Endpoint</string>
+    <string name="settings_speech_custom_url">Endpoint URL</string>
+    <string name="settings_speech_custom_url_hint">https://host/v1/audio/transcriptions</string>
+    <string name="settings_speech_custom_api_key">API key (optional)</string>
+    <string name="settings_speech_custom_model">Model</string>
+    <string name="settings_speech_local_model">Local Model</string>
+    <string name="settings_speech_local_model_none">Not selected</string>
+    <string name="settings_speech_local_model_sheet_subtitle">Models imported on this phone</string>
+    <string name="settings_speech_local_model_import">Import model files…</string>
+    <string name="settings_speech_local_model_importing">Importing…</string>
+    <string name="settings_speech_local_model_size">%1$d MB</string>
+    <string name="settings_speech_local_model_delete">Delete %1$s</string>
+    <string name="settings_speech_agent_model">Local Agent Model</string>
+    <string name="settings_speech_agent_model_none">Not selected</string>
+    <string name="settings_speech_agent_model_sheet_subtitle">Models imported for the local agent</string>
+    <string name="settings_speech_agent_model_import">Import agent model files…</string>
+    <string name="settings_speech_agent_model_importing">Importing…</string>
+</resources>

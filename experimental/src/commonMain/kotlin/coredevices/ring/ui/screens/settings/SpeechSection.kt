@@ -25,10 +25,35 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalUriHandler
 import coreapp.ring.generated.resources.Res
+import coreapp.ring.generated.resources.settings_speech_cloud_service
+import coreapp.ring.generated.resources.settings_speech_cloud_sheet_subtitle
+import coreapp.ring.generated.resources.settings_speech_cloud_core
+import coreapp.ring.generated.resources.settings_speech_cloud_core_detail
+import coreapp.ring.generated.resources.settings_speech_cloud_custom
+import coreapp.ring.generated.resources.settings_speech_cloud_custom_detail
+import coreapp.ring.generated.resources.settings_speech_custom_endpoint
+import coreapp.ring.generated.resources.settings_speech_custom_title
+import coreapp.ring.generated.resources.settings_speech_custom_url
+import coreapp.ring.generated.resources.settings_speech_custom_url_hint
+import coreapp.ring.generated.resources.settings_speech_custom_api_key
+import coreapp.ring.generated.resources.settings_speech_custom_model
+import coreapp.ring.generated.resources.settings_speech_local_model
+import coreapp.ring.generated.resources.settings_speech_local_model_none
+import coreapp.ring.generated.resources.settings_speech_local_model_sheet_subtitle
+import coreapp.ring.generated.resources.settings_speech_local_model_import
+import coreapp.ring.generated.resources.settings_speech_local_model_importing
+import coreapp.ring.generated.resources.settings_speech_local_model_size
+import coreapp.ring.generated.resources.settings_speech_local_model_delete
+import coreapp.ring.generated.resources.settings_speech_agent_model
+import coreapp.ring.generated.resources.settings_speech_agent_model_none
+import coreapp.ring.generated.resources.settings_speech_agent_model_sheet_subtitle
+import coreapp.ring.generated.resources.settings_speech_agent_model_import
+import coreapp.ring.generated.resources.settings_speech_agent_model_importing
 import coreapp.ring.generated.resources.settings_speech_delete_model
 import coreapp.ring.generated.resources.settings_speech_download_lite
 import coreapp.ring.generated.resources.settings_speech_download_lite_message
@@ -84,6 +109,10 @@ import androidx.compose.material3.TextButton
 import coredevices.ui.M3Dialog
 import coredevices.ring.ui.theme.IndexTheme
 import coredevices.util.models.CactusSTTMode
+import coredevices.util.models.CloudAsrBackend
+import coredevices.util.transcription.LocalAsrEngines
+import coredevices.util.transcription.LocalLmEngines
+import coredevices.util.transcription.LocalModel
 import coredevices.util.transcription.PlatformSpeechRecognizer
 import coredevices.util.transcription.SpeechModelAvailability
 import coredevices.util.transcription.SpokenLanguageOptions
@@ -92,7 +121,9 @@ import coredevices.util.transcription.platformModelState
 import coredevices.util.transcription.spokenLanguageLabel
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import rememberOpenDocumentLauncher
 import coreapp.util.generated.resources.Res as UtilRes
+import coreapp.util.generated.resources.save
 
 /** Cloud transcription is provided by Wispr Flow; the row is informational. */
 private const val WISPR_URL = "https://wispr.ai/"
@@ -127,9 +158,11 @@ internal fun CactusSTTMode.speechEngineDetail(): String = when (this) {
     CactusSTTMode.RebbleOnly, CactusSTTMode.RebbleFirst, CactusSTTMode.RebbleFallback -> ""
 }
 
-/** Cloud transcription runs against the Core account, matching the watch settings screen's guard. */
-internal fun CactusSTTMode.needsSignIn(): Boolean =
-    this != CactusSTTMode.LocalOnly && this != CactusSTTMode.PlatformOnly
+/** Cloud transcription runs against the Core account unless a custom endpoint is configured. */
+internal fun CactusSTTMode.needsSignIn(cloudBackend: CloudAsrBackend = CloudAsrBackend.Core): Boolean =
+    this != CactusSTTMode.LocalOnly &&
+        this != CactusSTTMode.PlatformOnly &&
+        cloudBackend == CloudAsrBackend.Core
 
 internal fun CactusSTTMode.needsLocalModel(): Boolean =
     this == CactusSTTMode.LocalOnly ||
@@ -150,8 +183,10 @@ internal fun speechEngineNeedsDownload(
     onDeviceSupported: Boolean,
     hasOfflineModels: Boolean,
     platformModelNeedsDownload: Boolean,
+    usesImportedModels: Boolean = false,
 ): Boolean = when {
     mode == CactusSTTMode.PlatformOnly -> platformModelNeedsDownload
+    usesImportedModels -> false
     else -> mode.needsLocalModel() && onDeviceSupported && !hasOfflineModels
 }
 
@@ -161,16 +196,6 @@ internal fun platformModelSubtitle(
     download: ModelDownloadStatus,
 ): String = "${spokenLanguageLabel(spokenLanguage)} · ${platformModelState(availability, download)}"
 
-@Composable
-internal fun speechModelDetail(model: ModelInfo, downloaded: Boolean): String =
-    listOfNotNull(
-        model.intendedTask,
-        if (downloaded) {
-            stringResource(Res.string.settings_speech_model_downloaded)
-        } else {
-            stringResource(Res.string.settings_speech_model_download_size, model.sizeInMB)
-        },
-    ).joinToString(" · ")
 
 /** The language can only be chosen when the model doing the transcribing understands more than one. */
 internal fun spokenLanguageSelectable(mode: CactusSTTMode, model: ModelInfo?): Boolean =
@@ -188,41 +213,91 @@ internal fun spokenLanguageRowSubtitle(spokenLanguage: String?, selectable: Bool
 fun SpeechSection(
     mode: CactusSTTMode,
     spokenLanguage: String?,
-    selectedModel: String?,
+    cloudBackend: CloudAsrBackend,
+    localModelId: String?,
+    lmModelId: String?,
     onDeviceSupported: Boolean,
     platformSttAvailable: Boolean,
-    hasOfflineModels: Boolean,
     signedIn: Boolean,
     onSelectMode: (CactusSTTMode) -> Unit,
-    onSelectModeWithModel: (CactusSTTMode, String) -> Unit,
-    onSelectModel: (String) -> Unit,
     onSelectLanguage: (String?) -> Unit,
+    onSelectCloudBackend: (CloudAsrBackend) -> Unit,
+    onSelectLocalModel: (String?) -> Unit,
+    onSelectLmModel: (String?) -> Unit,
     onRequireSignIn: () -> Unit,
     /** Opens the routed speech model download dialog for the configured engine. */
     onShowModelDownload: () -> Unit,
 ) {
     var showEngineSheet by remember { mutableStateOf(false) }
-    var showModelSheet by remember { mutableStateOf(false) }
+    var showCloudSheet by remember { mutableStateOf(false) }
+    var showCustomEndpointDialog by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
-    var pendingDownloadMode by remember { mutableStateOf<CactusSTTMode?>(null) }
-    var pendingDownloadModel by remember { mutableStateOf<ModelInfo?>(null) }
-    val modelManager = koinInject<ModelManager>()
     val platformSpeechRecognizer = koinInject<PlatformSpeechRecognizer>()
+    val localEngines = koinInject<LocalAsrEngines>()
+    val localEngine = remember(localEngines) { localEngines.all.firstOrNull() }
+    val localEngineAvailable by produceState(false, localEngine) {
+        value = localEngine?.isAvailable() == true
+    }
+    var localModels by remember { mutableStateOf<List<LocalModel>>(emptyList()) }
+    var showLocalModelSheet by remember { mutableStateOf(false) }
+    var importingModel by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val recommendedModel = remember { modelManager.getRecommendedSTTModel() }
-    val currentModel = selectedModel ?: recommendedModel.modelSlug
-    val downloadStatus by modelManager.modelDownloadStatus.collectAsState()
-    val selectableModels by produceState(emptyList<ModelInfo>()) {
-        value = modelManager.getSelectableSTTModels()
+    LaunchedEffect(localEngine, localEngineAvailable) {
+        if (localEngineAvailable) localModels = localEngine?.models().orEmpty()
     }
-    val currentModelInfo = selectableModels.firstOrNull { it.slug == currentModel }
-    val languageSelectable = spokenLanguageSelectable(mode, currentModelInfo)
-    var deletions by remember { mutableStateOf(0) }
-    val downloadedSlugs by produceState(emptyList<String>(), downloadStatus, deletions) {
-        value = withContext(Dispatchers.Default) { modelManager.getDownloadedSTTModelSlugs() }
+    val importModelLauncher = rememberOpenDocumentLauncher { files ->
+        val engine = localEngine
+        if (files != null && engine != null) {
+            scope.launch {
+                importingModel = true
+                importError = null
+                try {
+                    val name = files.firstOrNull()?.fileName?.substringBeforeLast('.')
+                        ?.takeIf { it.isNotBlank() } ?: "imported-model"
+                    val model = engine.importModel(name, files)
+                    localModels = engine.models()
+                    onSelectLocalModel(model.id)
+                } catch (e: Exception) {
+                    importError = e.message ?: "Import failed"
+                } finally {
+                    importingModel = false
+                }
+            }
+        }
     }
-    // The parent's [hasOfflineModels] can't see a delete made from the model sheet.
-    val localModelReady = hasOfflineModels && (deletions == 0 || currentModel in downloadedSlugs)
+    val lmEngines = koinInject<LocalLmEngines>()
+    val lmEngine = remember(lmEngines) { lmEngines.all.firstOrNull() }
+    var lmModels by remember { mutableStateOf<List<LocalModel>>(emptyList()) }
+    var showLmModelSheet by remember { mutableStateOf(false) }
+    var importingLm by remember { mutableStateOf(false) }
+    var lmImportError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lmEngine) {
+        if (lmEngine?.isSupported() == true) lmModels = lmEngine.models()
+    }
+    val importLmLauncher = rememberOpenDocumentLauncher { files ->
+        val engine = lmEngine
+        if (files != null && engine != null) {
+            scope.launch {
+                importingLm = true
+                lmImportError = null
+                try {
+                    val name = files.firstOrNull()?.fileName?.substringBeforeLast('.')
+                        ?.takeIf { it.isNotBlank() } ?: "agent-model"
+                    val model = engine.importModel(name, files)
+                    lmModels = engine.models()
+                    onSelectLmModel(model.id)
+                } catch (e: Exception) {
+                    lmImportError = e.message ?: "Import failed"
+                } finally {
+                    importingLm = false
+                }
+            }
+        }
+    }
+    val languageSelectable = spokenLanguageSelectable(mode, null)
+    val usesImportedModels = localEngine?.supportsModelImport == true
+    val localModelReady = localModels.isNotEmpty()
     val platformDownloadStatus by platformSpeechRecognizer.downloadStatus.collectAsState()
     val platformModelAvailability by produceState(
         SpeechModelAvailability.Unsupported,
@@ -244,16 +319,43 @@ fun SpeechSection(
         onClick = { showEngineSheet = true },
     )
     SettingsRow(
+        title = stringResource(Res.string.settings_speech_cloud_service),
+        subtitle = when (cloudBackend) {
+            CloudAsrBackend.Core -> stringResource(Res.string.settings_speech_cloud_core)
+            is CloudAsrBackend.OpenAiCompatible ->
+                cloudBackend.url.ifBlank { stringResource(Res.string.settings_speech_cloud_custom) }
+        },
+        onClick = { showCloudSheet = true },
+    )
+    if (cloudBackend is CloudAsrBackend.OpenAiCompatible) {
+        SettingsRow(
+            title = stringResource(Res.string.settings_speech_custom_endpoint),
+            subtitle = cloudBackend.model,
+            onClick = { showCustomEndpointDialog = true },
+        )
+    }
+    SettingsRow(
         title = stringResource(Res.string.settings_speech_language),
         subtitle = spokenLanguageRowSubtitle(spokenLanguage, languageSelectable),
         enabled = languageSelectable,
         onClick = { showLanguageSheet = true },
     )
-    if (mode.needsLocalModel() && onDeviceSupported) {
+    if (localEngineAvailable && usesImportedModels) {
         SettingsRow(
-            title = stringResource(Res.string.settings_speech_model),
-            subtitle = currentModel,
-            onClick = { showModelSheet = true },
+            title = stringResource(Res.string.settings_speech_local_model),
+            subtitle = importError
+                ?: localModels.firstOrNull { it.id == localModelId }?.displayName
+                ?: stringResource(Res.string.settings_speech_local_model_none),
+            onClick = { showLocalModelSheet = true },
+        )
+    }
+    if (lmEngine?.isSupported() == true) {
+        SettingsRow(
+            title = stringResource(Res.string.settings_speech_agent_model),
+            subtitle = lmImportError
+                ?: lmModels.firstOrNull { it.id == lmModelId }?.displayName
+                ?: stringResource(Res.string.settings_speech_agent_model_none),
+            onClick = { showLmModelSheet = true },
         )
     }
     if (mode == CactusSTTMode.PlatformOnly) {
@@ -265,14 +367,16 @@ fun SpeechSection(
         )
     }
     val uriHandler = LocalUriHandler.current
-    Text(
-        stringResource(Res.string.settings_speech_wispr),
-        fontSize = 12.sp,
-        color = IndexTheme.colors.onSurfaceVariant,
-        modifier = Modifier
-            .clickable { uriHandler.openUrlSafely(WISPR_URL) }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    if (cloudBackend == CloudAsrBackend.Core) {
+        Text(
+            stringResource(Res.string.settings_speech_wispr),
+            fontSize = 12.sp,
+            color = IndexTheme.colors.onSurfaceVariant,
+            modifier = Modifier
+                .clickable { uriHandler.openUrlSafely(WISPR_URL) }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
 
     if (showEngineSheet) {
         SpeechEngineSheet(
@@ -282,76 +386,97 @@ fun SpeechSection(
             hasOfflineModels = localModelReady,
             platformModelNeedsDownload = platformNeedsDownload,
             signedIn = signedIn,
+            usesImportedModels = usesImportedModels,
+            cloudBackend = cloudBackend,
             onSelect = { selected, needsDownload ->
                 showEngineSheet = false
                 when {
-                    selected.needsSignIn() && !signedIn -> onRequireSignIn()
                     selected == CactusSTTMode.PlatformOnly -> {
                         onSelectMode(selected)
                         if (needsDownload) onShowModelDownload()
                     }
-                    needsDownload -> pendingDownloadMode = selected
+                    needsDownload -> {
+                        onSelectMode(selected)
+                        onShowModelDownload()
+                    }
                     else -> onSelectMode(selected)
                 }
             },
             onDismiss = { showEngineSheet = false },
         )
     }
-    if (showModelSheet) {
-        SpeechModelSheet(
-            current = currentModel,
-            models = selectableModels,
-            downloadedSlugs = downloadedSlugs,
-            downloadStatus = downloadStatus,
-            onSelect = { info ->
-                showModelSheet = false
-                if (info.slug in downloadedSlugs) onSelectModel(info.slug)
-                else pendingDownloadModel = info
+    if (showCloudSheet) {
+        CloudServiceSheet(
+            current = cloudBackend,
+            onSelect = { selected ->
+                showCloudSheet = false
+                if (selected is CloudAsrBackend.OpenAiCompatible) {
+                    showCustomEndpointDialog = true
+                } else {
+                    onSelectCloudBackend(selected)
+                }
             },
-            onDelete = { info ->
+            onDismiss = { showCloudSheet = false },
+        )
+    }
+    if (showCustomEndpointDialog) {
+        CustomCloudEndpointDialog(
+            initial = cloudBackend as? CloudAsrBackend.OpenAiCompatible
+                ?: CloudAsrBackend.OpenAiCompatible(),
+            onSave = { updated ->
+                onSelectCloudBackend(updated)
+                showCustomEndpointDialog = false
+            },
+            onDismiss = { showCustomEndpointDialog = false },
+        )
+    }
+    if (showLocalModelSheet) {
+        LocalModelSheet(
+            title = stringResource(Res.string.settings_speech_local_model),
+            subtitle = stringResource(Res.string.settings_speech_local_model_sheet_subtitle),
+            importLabel = stringResource(Res.string.settings_speech_local_model_import),
+            importingLabel = stringResource(Res.string.settings_speech_local_model_importing),
+            models = localModels,
+            current = localModelId,
+            importing = importingModel,
+            onSelect = {
+                onSelectLocalModel(it)
+                showLocalModelSheet = false
+            },
+            onImport = { importModelLauncher(listOf("*/*")) },
+            onDelete = { model ->
                 scope.launch {
-                    withContext(Dispatchers.Default) { modelManager.deleteModel(info.slug) }
-                    deletions++
+                    localEngine?.deleteModel(model.id)
+                    localModels = localEngine?.models().orEmpty()
+                    if (localModelId == model.id) onSelectLocalModel(null)
                 }
             },
-            onDismiss = { showModelSheet = false },
+            onDismiss = { showLocalModelSheet = false },
         )
     }
-    pendingDownloadModel?.let { info ->
-        SpeechModelDownloadDialog(
-            isLite = false,
-            downloadSizeInMb = info.sizeInMB,
-            onDownload = {
-                if (modelManager.downloadSTTModel(info, allowMetered = true)) {
-                    onSelectModel(info.slug)
-                }
-                pendingDownloadModel = null
+    if (showLmModelSheet) {
+        LocalModelSheet(
+            title = stringResource(Res.string.settings_speech_agent_model),
+            subtitle = stringResource(Res.string.settings_speech_agent_model_sheet_subtitle),
+            importLabel = stringResource(Res.string.settings_speech_agent_model_import),
+            importingLabel = stringResource(Res.string.settings_speech_agent_model_importing),
+            models = lmModels,
+            current = lmModelId,
+            importing = importingLm,
+            onSelect = {
+                onSelectLmModel(it)
+                showLmModelSheet = false
             },
-            onDismiss = { pendingDownloadModel = null },
+            onImport = { importLmLauncher(listOf("*/*")) },
+            onDelete = { model ->
+                scope.launch {
+                    lmEngine?.deleteModel(model.id)
+                    lmModels = lmEngine?.models().orEmpty()
+                    if (lmModelId == model.id) onSelectLmModel(null)
+                }
+            },
+            onDismiss = { showLmModelSheet = false },
         )
-    }
-    pendingDownloadMode?.let { pending ->
-        val model by produceState<ModelInfo?>(null, pending, currentModel) {
-            value = withContext(Dispatchers.Default) {
-                modelManager.getAvailableSTTModels().firstOrNull { it.slug == currentModel }
-            }
-            if (value == null) pendingDownloadMode = null
-        }
-        model?.let { info ->
-            SpeechModelDownloadDialog(
-                isLite = recommendedModel is RecommendedModel.Lite,
-                downloadSizeInMb = info.sizeInMB,
-                onDownload = {
-                    scope.launch {
-                        if (modelManager.downloadSTTModel(info, allowMetered = true)) {
-                            onSelectModeWithModel(pending, info.slug)
-                        }
-                        pendingDownloadMode = null
-                    }
-                },
-                onDismiss = { pendingDownloadMode = null },
-            )
-        }
     }
     if (showLanguageSheet) {
         SpokenLanguageSheet(
@@ -382,6 +507,8 @@ private fun SpeechEngineSheet(
     hasOfflineModels: Boolean,
     platformModelNeedsDownload: Boolean,
     signedIn: Boolean,
+    usesImportedModels: Boolean,
+    cloudBackend: CloudAsrBackend,
     onSelect: (CactusSTTMode, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -411,10 +538,11 @@ private fun SpeechEngineSheet(
                     onDeviceSupported = onDeviceSupported,
                     hasOfflineModels = hasOfflineModels,
                     platformModelNeedsDownload = platformModelNeedsDownload,
+                    usesImportedModels = usesImportedModels,
                 )
                 val reason = blocked?.let { stringResource(it) }
                     ?: stringResource(Res.string.settings_speech_sign_in_required)
-                        .takeIf { !signedIn && mode.needsSignIn() }
+                        .takeIf { !signedIn && mode.needsSignIn(cloudBackend) }
                 val selectable = blocked == null || selected
                 Row(
                     modifier = Modifier
@@ -462,13 +590,9 @@ private fun SpeechEngineSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SpeechModelSheet(
-    current: String,
-    models: List<ModelInfo>,
-    downloadedSlugs: List<String>,
-    downloadStatus: ModelDownloadStatus,
-    onSelect: (ModelInfo) -> Unit,
-    onDelete: (ModelInfo) -> Unit,
+private fun CloudServiceSheet(
+    current: CloudAsrBackend,
+    onSelect: (CloudAsrBackend) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = IndexTheme.colors
@@ -476,76 +600,237 @@ private fun SpeechModelSheet(
         Column(modifier = Modifier.padding(bottom = 28.dp)) {
             Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
                 Text(
-                    stringResource(Res.string.settings_speech_model),
+                    stringResource(Res.string.settings_speech_cloud_service),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.onSurface,
                 )
                 Text(
-                    stringResource(Res.string.settings_speech_model_sheet_subtitle),
+                    stringResource(Res.string.settings_speech_cloud_sheet_subtitle),
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant,
                 )
             }
-            models.forEach { info ->
-                val selected = info.slug == current
-                val downloaded = info.slug in downloadedSlugs
-                val downloading =
-                    downloadStatus.inProgressSlug == info.slug
+            val options = listOf(
+                Triple(
+                    CloudAsrBackend.Core,
+                    Res.string.settings_speech_cloud_core,
+                    Res.string.settings_speech_cloud_core_detail,
+                ),
+                Triple(
+                    CloudAsrBackend.OpenAiCompatible(),
+                    Res.string.settings_speech_cloud_custom,
+                    Res.string.settings_speech_cloud_custom_detail,
+                ),
+            )
+            options.forEach { (backend, label, detail) ->
+                val selected = when (backend) {
+                    CloudAsrBackend.Core -> current == CloudAsrBackend.Core
+                    is CloudAsrBackend.OpenAiCompatible -> current is CloudAsrBackend.OpenAiCompatible
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp)
                         .selectedSheetRowBackground(selected)
-                        .clickable(enabled = !downloading) { onSelect(info) }
+                        .clickable {
+                            onSelect(
+                                if (backend is CloudAsrBackend.OpenAiCompatible) {
+                                    (current as? CloudAsrBackend.OpenAiCompatible) ?: backend
+                                } else {
+                                    backend
+                                }
+                            )
+                        }
                         .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    Icon(
+                        if (backend == CloudAsrBackend.Core) Icons.Default.Cloud else Icons.Default.CloudSync,
+                        contentDescription = null,
+                        tint = if (selected) colors.primary else colors.outline,
+                        modifier = Modifier.size(20.dp),
+                    )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(info.slug, fontSize = 15.sp, color = colors.onSurface)
-                        Text(
-                            if (downloading) stringResource(Res.string.settings_speech_downloading) else speechModelDetail(info, downloaded),
-                            fontSize = 12.sp,
-                            color = colors.onSurfaceVariant,
-                        )
+                        Text(stringResource(label), fontSize = 15.sp, color = colors.onSurface)
+                        Text(stringResource(detail), fontSize = 12.sp, color = colors.onSurfaceVariant)
                     }
-                    when {
-                        downloading -> CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.primary,
-                        )
-                        !downloaded -> Icon(
-                            Icons.Default.Download,
+                    if (selected) {
+                        Icon(
+                            Icons.Default.Check,
                             contentDescription = null,
-                            tint = colors.outline,
+                            tint = colors.primary,
                             modifier = Modifier.size(18.dp),
                         )
-                        else -> {
-                            if (selected) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            IconButton(onClick = { onDelete(info) }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = stringResource(Res.string.settings_speech_delete_model, info.slug),
-                                    tint = colors.error,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun CustomCloudEndpointDialog(
+    initial: CloudAsrBackend.OpenAiCompatible,
+    onSave: (CloudAsrBackend.OpenAiCompatible) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var url by remember { mutableStateOf(initial.url) }
+    var apiKey by remember { mutableStateOf(initial.apiKey.orEmpty()) }
+    var model by remember { mutableStateOf(initial.model) }
+    M3Dialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.settings_speech_custom_title)) },
+        buttons = {
+            TextButton(onClick = onDismiss) { Text(stringResource(UtilRes.string.cancel)) }
+            TextButton(
+                enabled = url.isNotBlank(),
+                onClick = {
+                    onSave(
+                        CloudAsrBackend.OpenAiCompatible(
+                            url = url.trim(),
+                            apiKey = apiKey.trim().ifBlank { null },
+                            model = model.trim().ifBlank { "whisper-1" },
+                        )
+                    )
+                },
+            ) { Text(stringResource(UtilRes.string.save)) }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text(stringResource(Res.string.settings_speech_custom_url)) },
+                placeholder = { Text(stringResource(Res.string.settings_speech_custom_url_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text(stringResource(Res.string.settings_speech_custom_api_key)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it },
+                label = { Text(stringResource(Res.string.settings_speech_custom_model)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocalModelSheet(
+    title: String,
+    subtitle: String,
+    importLabel: String,
+    importingLabel: String,
+    models: List<LocalModel>,
+    current: String?,
+    importing: Boolean,
+    onSelect: (String) -> Unit,
+    onImport: () -> Unit,
+    onDelete: (LocalModel) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = IndexTheme.colors
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.sheetSurface) {
+        Column(modifier = Modifier.padding(bottom = 28.dp)) {
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                Text(
+                    title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                )
+                Text(
+                    subtitle,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            models.forEach { model ->
+                val selected = model.id == current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .selectedSheetRowBackground(selected)
+                        .clickable { onSelect(model.id) }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(model.displayName, fontSize = 15.sp, color = colors.onSurface)
+                        Text(
+                            stringResource(Res.string.settings_speech_local_model_size, (model.sizeBytes / (1024 * 1024)).toInt()),
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    if (selected) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(onClick = { onDelete(model) }) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = stringResource(
+                                Res.string.settings_speech_local_model_delete,
+                                model.displayName,
+                            ),
+                            tint = colors.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .clickable(enabled = !importing, onClick = onImport)
+                    .alpha(if (importing) 0.5f else 1f)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (importing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary,
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    if (importing) importingLabel else importLabel,
+                    fontSize = 15.sp,
+                    color = colors.primary,
+                )
+            }
+        }
+    }
+}
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -625,35 +910,3 @@ private fun SpokenLanguageRow(label: String, selected: Boolean, onClick: () -> U
     }
 }
 
-@Composable
-private fun SpeechModelDownloadDialog(
-    isLite: Boolean,
-    downloadSizeInMb: Int,
-    onDownload: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    M3Dialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.settings_speech_download_required)) },
-        buttons = {
-            TextButton(onClick = onDismiss) { Text(stringResource(UtilRes.string.cancel)) }
-            TextButton(onClick = onDownload) {
-                Text(
-                    stringResource(
-                        if (isLite) Res.string.settings_speech_download_lite else Res.string.settings_speech_download_offline,
-                        downloadSizeInMb,
-                    )
-                )
-            }
-        },
-    ) {
-        Text(
-            listOfNotNull(
-                stringResource(Res.string.settings_speech_download_message),
-                stringResource(Res.string.settings_speech_download_lite_message).takeIf { isLite },
-            ).joinToString(" "),
-            fontSize = 14.sp,
-            color = IndexTheme.colors.onSurfaceVariant,
-        )
-    }
-}

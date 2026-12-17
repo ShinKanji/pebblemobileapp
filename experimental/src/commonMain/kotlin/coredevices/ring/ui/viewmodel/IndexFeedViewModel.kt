@@ -15,7 +15,7 @@ import coredevices.indexai.database.dao.RecordingToolMessage
 import coredevices.libindex.database.dao.RingTransferDao
 import coredevices.libindex.database.entity.RingTransfer
 import coredevices.libindex.di.LibIndexCoroutineScope
-import coredevices.ring.agent.IndexAgentCactus
+import coredevices.ring.agent.isLocalLanguageModel
 import coredevices.ring.data.entity.room.indexfeed.CachedItem
 import coredevices.ring.data.entity.room.indexfeed.CachedList
 import coredevices.ring.data.entity.room.indexfeed.kind
@@ -300,7 +300,7 @@ class IndexFeedViewModel(
             val entriesByRec = entries.groupBy { it.recordingId }
             val localAgentRecs = toolMessages.asSequence()
                 .filter { it.role == MessageRole.assistant }
-                .filter { it.languageModelUsed?.startsWith(IndexAgentCactus.LANGUAGE_MODEL_PREFIX) == true }
+                .filter { it.languageModelUsed.isLocalLanguageModel() }
                 .map { it.recordingId }
                 .toSet()
             val transcriptionByRec = entriesByRec

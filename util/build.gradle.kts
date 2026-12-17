@@ -129,6 +129,7 @@ kotlin {
                 implementation(libs.kotlin.test)
                 implementation(libs.coroutines.test)
                 implementation(libs.settings.test)
+                implementation(libs.ktor.client.mock)
             }
         }
 
@@ -138,6 +139,7 @@ kotlin {
                 implementation(project.dependencies.platform(libs.firebase.bom))
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.ktor.client.okhttp)
+                implementation(libs.geniex.android)
                 implementation(compose.uiTooling)
                 implementation(libs.play.update)
                 implementation(libs.play.update.ktx)

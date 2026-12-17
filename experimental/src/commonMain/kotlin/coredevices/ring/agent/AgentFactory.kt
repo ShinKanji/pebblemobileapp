@@ -1,10 +1,10 @@
 package coredevices.ring.agent
 
-import com.cactus.isCactusSupported
 import coredevices.indexai.agent.Agent
 import coredevices.indexai.data.entity.ConversationMessageDocument
 import coredevices.ring.database.Preferences
 import coredevices.util.emailOrNull
+import coredevices.util.transcription.LocalLmEngines
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.auth.auth
 import org.koin.core.component.KoinComponent
@@ -14,11 +14,14 @@ import org.koin.core.parameter.parametersOf
 
 class AgentFactory: KoinComponent {
     private val prefs by inject<Preferences>()
+    private val lmEngines by inject<LocalLmEngines>()
 
     private val signedIn get() = Firebase.auth.currentUser?.emailOrNull != null
 
+    private fun localSupported(): Boolean = lmEngines.all.any { it.isSupported() }
+
     private fun local(conversation: List<ConversationMessageDocument>): Agent =
-        get<IndexAgentCactus> { parametersOf(conversation) }
+        get<IndexAgentGenieX> { parametersOf(conversation) }
 
     private fun remote(conversation: List<ConversationMessageDocument>): Agent =
         get<IndexAgentNenya> { parametersOf(conversation, prefs.defaultCaptureType.value) }
@@ -29,7 +32,7 @@ class AgentFactory: KoinComponent {
     ): Agent {
         return when (mode) {
             ChatMode.Normal -> when {
-                !isCactusSupported() -> {
+                !localSupported() -> {
                     if (!signedIn) {
                         throw AgentAuthenticationException("User must be authenticated to use online LLM agent")
                     }
@@ -57,9 +60,9 @@ class AgentFactory: KoinComponent {
 class AgentAuthenticationException(message: String): Exception(message)
 
 sealed interface ChatMode {
-    /** The Index agent: online (Nenya), falling back to on-device (Cactus) where supported. */
+    /** The Index agent: online (Nenya), falling back to on-device (GenieX) where supported. */
     data object Normal : ChatMode
-    /** The on-device (Cactus) Index agent only. */
+    /** The on-device (GenieX) Index agent only. */
     data object Local : ChatMode
     data object Search : ChatMode
 }
